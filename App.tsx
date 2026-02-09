@@ -1,17 +1,35 @@
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { AppSettings, MealAnalysis, Ingredient, ColorPalette, ThemeMode } from './types';
 import { PALETTE_CONFIG } from './constants';
 import GlassCard from './components/GlassCard';
 import Camera from './components/Camera';
 import MacrosChart from './components/MacrosChart';
 import { analyzeMealImage } from './services/geminiService';
+import { 
+  Camera as CameraIcon, 
+  Upload, 
+  Trash2, 
+  Plus, 
+  RefreshCw, 
+  Sun, 
+  Moon, 
+  Monitor, 
+  Palette,
+  AlertCircle,
+  X,
+  PieChart as ChartIcon
+} from 'lucide-react';
 
-const App: React.FC = () => {
-  // --- State ---
+const App = () => {
+  // --- State Management ---
   const [settings, setSettings] = useState<AppSettings>(() => {
-    const saved = localStorage.getItem('nutrilens_settings');
-    return saved ? JSON.parse(saved) : { theme: 'system', palette: 'blue' };
+    try {
+      const saved = localStorage.getItem('nutrilens_settings_v3');
+      return saved ? JSON.parse(saved) : { theme: 'dark', palette: 'blue' };
+    } catch {
+      return { theme: 'dark', palette: 'blue' };
+    }
   });
 
   const [image, setImage] = useState<string | null>(null);
@@ -19,60 +37,77 @@ const App: React.FC = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<MealAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // --- Theme Logic ---
-  const currentPalette = PALETTE_CONFIG[settings.palette];
-  const isDark = settings.theme === 'dark' || 
-    (settings.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const isDark = useMemo(() => {
+    if (settings.theme === 'system') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    return settings.theme === 'dark';
+  }, [settings.theme]);
+
+  const palette = useMemo(() => PALETTE_CONFIG[settings.palette], [settings.palette]);
 
   useEffect(() => {
-    localStorage.setItem('nutrilens_settings', JSON.stringify(settings));
-    document.documentElement.classList.toggle('dark', isDark);
+    localStorage.setItem('nutrilens_settings_v3', JSON.stringify(settings));
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
   }, [settings, isDark]);
 
   // --- Handlers ---
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onload = (event) => setImage(event.target?.result as string);
+      reader.onload = (event) => {
+        setImage(event.target?.result as string);
+        setAnalysis(null);
+        setError(null);
+      };
       reader.readAsDataURL(file);
-      setAnalysis(null);
-      setError(null);
     }
   };
 
-  const startAnalysis = async () => {
+  const onAnalyze = async () => {
     if (!image) return;
-    
     setIsAnalyzing(true);
     setError(null);
-    
     try {
       const result = await analyzeMealImage(image);
       setAnalysis(result);
     } catch (err: any) {
-      setError(err.message || "An unexpected error occurred during analysis.");
+      setError(err.message || "Erro inesperado na análise. Tente novamente.");
+      console.error(err);
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  const updateMealName = (name: string) => {
-    if (analysis) setAnalysis({ ...analysis, name });
+  const updateIngredient = (id: string, field: keyof Ingredient, value: any) => {
+    if (!analysis) return;
+    const updatedIngredients = analysis.ingredients.map(ing => 
+      ing.id === id ? { ...ing, [field]: value } : ing
+    );
+    setAnalysis({ ...analysis, ingredients: updatedIngredients });
   };
 
   const removeIngredient = (id: string) => {
     if (!analysis) return;
-    const filtered = analysis.ingredients.filter(i => i.id !== id);
-    setAnalysis({ ...analysis, ingredients: filtered });
+    setAnalysis({ 
+      ...analysis, 
+      ingredients: analysis.ingredients.filter(i => i.id !== id) 
+    });
   };
 
   const addIngredient = () => {
     if (!analysis) return;
     const newIng: Ingredient = {
-      id: Math.random().toString(36).substr(2, 9),
-      name: "New Ingredient",
+      id: crypto.randomUUID(),
+      name: "Novo Ingrediente",
       amount: "100g",
       protein: 0,
       carbs: 0,
@@ -82,258 +117,281 @@ const App: React.FC = () => {
     setAnalysis({ ...analysis, ingredients: [...analysis.ingredients, newIng] });
   };
 
-  const updateIngredient = (id: string, field: keyof Ingredient, value: any) => {
-    if (!analysis) return;
-    const updated = analysis.ingredients.map(ing => {
-      if (ing.id === id) {
-        return { ...ing, [field]: value };
-      }
-      return ing;
-    });
-    setAnalysis({ ...analysis, ingredients: updated });
-  };
+  const totalCalories = useMemo(() => {
+    return analysis?.ingredients.reduce((acc, curr) => acc + curr.calories, 0) || 0;
+  }, [analysis]);
 
   return (
-    <div className={`min-h-screen transition-colors duration-500 bg-gradient-to-br ${currentPalette.gradient} ${isDark ? 'bg-black text-white' : 'bg-slate-50 text-slate-900'}`}>
+    <div className={`min-h-screen transition-all duration-700 ease-in-out pb-24 ${isDark ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
       
+      {/* Background decoration */}
+      <div className={`fixed -top-[20%] -left-[10%] w-[60%] h-[60%] rounded-full blur-[140px] opacity-20 pointer-events-none transition-all duration-1000 ${palette.primary}`} />
+
       {/* Header */}
-      <header className="fixed top-0 left-0 right-0 z-40 bg-white/5 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-2xl mx-auto px-6 py-4 flex justify-between items-center">
-          <div className="flex items-center gap-2">
-            <div className={`w-8 h-8 rounded-xl ${currentPalette.primary} shadow-lg flex items-center justify-center`}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+      <header className="sticky top-0 z-40 backdrop-blur-xl border-b border-white/10 dark:border-white/5 bg-white/30 dark:bg-black/20">
+        <div className="max-w-4xl mx-auto px-6 h-18 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-lg ${palette.primary} animate-pulse-slow`}>
+              <ChartIcon className="text-white" size={20} />
             </div>
-            <h1 className="font-bold text-xl tracking-tight">NutriLens</h1>
+            <div className="flex flex-col">
+              <span className="font-bold text-xl tracking-tight leading-none">NutriLens</span>
+              <span className="text-[10px] opacity-40 uppercase tracking-widest font-bold">AI Analyzer</span>
+            </div>
           </div>
-          <div className="flex gap-4">
+
+          <div className="flex items-center gap-2">
+            <div className="flex p-1 bg-white/5 rounded-full border border-white/10">
+              {(['blue', 'pink', 'green', 'purple'] as ColorPalette[]).map(p => (
+                <button
+                  key={p}
+                  onClick={() => setSettings(s => ({ ...s, palette: p }))}
+                  className={`w-6 h-6 rounded-full transition-transform hover:scale-110 ${PALETTE_CONFIG[p].primary} ${settings.palette === p ? 'scale-125 ring-2 ring-white/50' : 'opacity-40'}`}
+                />
+              ))}
+            </div>
+            
             <button 
-              onClick={() => {
-                const palettes: ColorPalette[] = ['blue', 'pink', 'green', 'purple'];
-                const next = palettes[(palettes.indexOf(settings.palette) + 1) % palettes.length];
-                setSettings({ ...settings, palette: next });
-              }}
-              className={`w-8 h-8 rounded-full ${currentPalette.primary} border-2 border-white/20`}
-            />
-            <button 
-              onClick={() => setSettings({ ...settings, theme: isDark ? 'light' : 'dark' })}
-              className="p-1 text-white/60 hover:text-white transition-colors"
+              onClick={() => setSettings(s => ({ ...s, theme: isDark ? 'light' : 'dark' }))}
+              className="p-2.5 rounded-xl hover:bg-white/10 transition-all border border-transparent hover:border-white/10"
             >
-              {isDark ? (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-              ) : (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-              )}
+              {isDark ? <Sun size={20} /> : <Moon size={20} />}
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-2xl mx-auto px-6 pt-24 pb-32">
+      <main className="max-w-4xl mx-auto px-6 pt-10 space-y-10">
         
-        {/* Initial View / Image Preview */}
-        <section className="space-y-6">
-          <GlassCard className="relative overflow-hidden group">
+        {/* Warning if no key */}
+        {!process.env.API_KEY && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-sm flex items-center gap-3">
+            <AlertCircle size={20} />
+            <p><strong>Dica:</strong> Para análise real, configure <code>VITE_GEMINI_API_KEY</code> no seu ambiente.</p>
+          </div>
+        )}
+
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+          
+          {/* Capture Card */}
+          <GlassCard className="group relative overflow-hidden flex flex-col justify-between min-h-[400px]">
             {image ? (
-              <div className="space-y-4">
-                <div className="relative rounded-2xl overflow-hidden aspect-video">
-                  <img src={image} alt="Meal Preview" className="w-full h-full object-cover" />
+              <div className="space-y-6">
+                <div className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-white/10 shadow-inner bg-black/20">
+                  <img src={image} alt="Refeição" className="w-full h-full object-cover" />
                   <button 
-                    onClick={() => { setImage(null); setAnalysis(null); }}
-                    className="absolute top-4 right-4 p-2 bg-black/50 backdrop-blur-md rounded-full text-white hover:bg-black/70 transition-all"
+                    onClick={() => { setImage(null); setAnalysis(null); setError(null); }}
+                    className="absolute top-4 right-4 p-2.5 bg-black/60 backdrop-blur-md rounded-full text-white hover:bg-black/80 transition-all"
                   >
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    <X size={20} />
                   </button>
                 </div>
                 
                 {!analysis && !isAnalyzing && (
                   <button 
-                    onClick={startAnalysis}
-                    className={`w-full py-4 rounded-2xl font-bold text-white shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-all ${currentPalette.primary}`}
+                    onClick={onAnalyze}
+                    className={`w-full py-5 rounded-2xl font-bold text-white shadow-2xl ${palette.primary} flex items-center justify-center gap-3 transition-all hover:brightness-110 active:scale-95`}
                   >
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                    <RefreshCw size={22} className={isAnalyzing ? 'animate-spin' : ''} />
                     Analisar Refeição
                   </button>
                 )}
               </div>
             ) : (
-              <div className="py-12 flex flex-col items-center gap-6">
-                <div className={`w-20 h-20 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white/40 group-hover:scale-110 transition-transform duration-500`}>
-                   <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+              <div className="py-12 flex flex-col items-center justify-center text-center space-y-8">
+                <div className={`w-24 h-24 rounded-[2rem] flex items-center justify-center bg-white/5 border border-white/10 text-white/20 group-hover:scale-110 group-hover:rotate-6 transition-all duration-700`}>
+                  <CameraIcon size={48} strokeWidth={1} />
                 </div>
-                <div className="text-center space-y-2">
-                  <h2 className="text-xl font-bold">Inicie sua análise</h2>
-                  <p className="text-white/40 max-w-xs mx-auto text-sm">Tire uma foto do seu prato ou faça o upload da galeria para obter informações nutricionais instantâneas.</p>
+                <div className="space-y-2">
+                  <h2 className="text-2xl font-bold">Inicie sua Análise</h2>
+                  <p className="text-sm opacity-50 max-w-[280px] mx-auto">Tire uma foto ou carregue da galeria para desvendar os macros do seu prato.</p>
                 </div>
-                <div className="flex flex-col sm:flex-row gap-3 w-full px-4">
+                
+                <div className="flex flex-col w-full gap-4">
                   <button 
                     onClick={() => setShowCamera(true)}
-                    className={`flex-1 py-4 rounded-2xl font-bold text-white shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-all ${currentPalette.primary}`}
+                    className={`w-full py-5 rounded-2xl font-bold text-white shadow-xl ${palette.primary} flex items-center justify-center gap-3 transition-all hover:shadow-2xl active:scale-95`}
                   >
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                    Tirar Foto
+                    <CameraIcon size={22} />
+                    Abrir Câmera
                   </button>
-                  <label className="flex-1 py-4 bg-white/5 border border-white/10 rounded-2xl font-bold text-white/80 hover:bg-white/10 transition-all cursor-pointer flex items-center justify-center gap-2">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                    Galeria
-                    <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
-                  </label>
+                  <button 
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full py-5 rounded-2xl font-bold bg-white/5 border border-white/10 hover:bg-white/10 transition-all flex items-center justify-center gap-3 active:scale-95"
+                  >
+                    <Upload size={22} />
+                    Carregar Galeria
+                  </button>
+                  <input 
+                    type="file" 
+                    ref={fileInputRef} 
+                    className="hidden" 
+                    accept="image/*" 
+                    onChange={handleFileUpload} 
+                  />
                 </div>
+              </div>
+            )}
+
+            {isAnalyzing && (
+              <div className="absolute inset-0 bg-black/60 backdrop-blur-md flex flex-col items-center justify-center space-y-4 z-10 rounded-3xl">
+                <div className={`w-16 h-16 border-4 border-white/10 border-t-white rounded-full animate-spin`} />
+                <p className="font-bold text-lg text-white">Interpretando imagem...</p>
               </div>
             )}
           </GlassCard>
 
-          {/* Loading State */}
-          {isAnalyzing && (
-            <GlassCard className="py-12 flex flex-col items-center gap-6">
-              <div className="relative">
-                <div className={`w-16 h-16 border-4 border-white/10 border-t-blue-500 rounded-full animate-spin`} />
-              </div>
-              <div className="text-center">
-                <h3 className="text-lg font-bold">Analisando imagem...</h3>
-                <p className="text-white/40 text-sm">Nossa IA está identificando cada ingrediente.</p>
-              </div>
-            </GlassCard>
-          )}
-
-          {/* Error View */}
+          {/* Error Message */}
           {error && (
-            <div className="p-4 bg-red-500/20 border border-red-500/30 rounded-2xl text-red-200 text-sm flex items-center gap-3">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-              <div>
-                <p className="font-bold">Aviso</p>
-                <p>{error}</p>
-                {!process.env.API_KEY && (
-                  <p className="mt-2 text-xs opacity-70 italic">Dica: Adicione VITE_GEMINI_API_KEY às suas variáveis de ambiente.</p>
-                )}
+            <div className="p-6 rounded-3xl bg-red-500/10 border border-red-500/20 text-red-500 flex flex-col gap-2">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertCircle size={20} />
+                Ops! Algo deu errado.
               </div>
+              <p className="text-sm opacity-80">{error}</p>
+              <button 
+                onClick={onAnalyze}
+                className="mt-4 py-2 px-4 rounded-xl bg-red-500 text-white text-sm font-bold w-fit active:scale-95"
+              >
+                Tentar novamente
+              </button>
             </div>
           )}
 
-          {/* Analysis Results */}
+          {/* Results Summary & Chart */}
           {analysis && !isAnalyzing && (
             <div className="space-y-6">
-              {/* Macro Summary */}
-              <GlassCard className="grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
-                <div className="p-2 space-y-1">
-                  <span className="text-xs uppercase tracking-wider text-white/40">Calorias</span>
-                  <p className="text-2xl font-bold">{analysis.ingredients.reduce((a,c) => a+c.calories, 0)}</p>
+              <GlassCard className="grid grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl bg-white/5 border border-white/5 flex flex-col items-center justify-center">
+                  <span className="text-[10px] uppercase font-bold opacity-40">Total Calórico</span>
+                  <span className="text-3xl font-black">{totalCalories}</span>
+                  <span className="text-xs opacity-40">kcal</span>
                 </div>
-                <div className="p-2 space-y-1">
-                  <span className="text-xs uppercase tracking-wider text-blue-400">Proteínas</span>
-                  <p className="text-2xl font-bold">{analysis.ingredients.reduce((a,c) => a+c.protein, 0)}g</p>
-                </div>
-                <div className="p-2 space-y-1">
-                  <span className="text-xs uppercase tracking-wider text-emerald-400">Carbos</span>
-                  <p className="text-2xl font-bold">{analysis.ingredients.reduce((a,c) => a+c.carbs, 0)}g</p>
-                </div>
-                <div className="p-2 space-y-1">
-                  <span className="text-xs uppercase tracking-wider text-amber-400">Gorduras</span>
-                  <p className="text-2xl font-bold">{analysis.ingredients.reduce((a,c) => a+c.fat, 0)}g</p>
+                <div className="p-4 rounded-2xl bg-white/5 border border-white/5 flex flex-col items-center justify-center">
+                  <span className="text-[10px] uppercase font-bold opacity-40">Ingredientes</span>
+                  <span className="text-3xl font-black">{analysis.ingredients.length}</span>
+                  <span className="text-xs opacity-40">itens detectados</span>
                 </div>
               </GlassCard>
 
-              {/* Chart */}
               <GlassCard>
-                <h3 className="font-bold mb-4 flex items-center gap-2">
-                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg>
-                   Distribuição de Macros
-                </h3>
-                <MacrosChart ingredients={analysis.ingredients} palette={currentPalette} />
-              </GlassCard>
-
-              {/* Ingredients List */}
-              <GlassCard className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <input 
-                    value={analysis.name}
-                    onChange={(e) => updateMealName(e.target.value)}
-                    className="bg-transparent border-b border-white/10 font-bold text-xl focus:outline-none focus:border-white/30 py-1 flex-1 mr-4"
-                  />
-                  <button 
-                    onClick={addIngredient}
-                    className="p-2 bg-white/5 rounded-xl hover:bg-white/10 transition-colors"
-                  >
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                  </button>
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="font-bold flex items-center gap-2">
+                    <ChartIcon size={18} />
+                    Macronutrientes
+                  </h3>
                 </div>
-
-                <div className="space-y-4">
-                  {analysis.ingredients.map((ing) => (
-                    <div key={ing.id} className="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-3">
-                      <div className="flex justify-between items-start">
-                        <input 
-                          value={ing.name}
-                          onChange={(e) => updateIngredient(ing.id, 'name', e.target.value)}
-                          className="bg-transparent font-medium focus:outline-none border-b border-transparent focus:border-white/20"
-                        />
-                        <button 
-                          onClick={() => removeIngredient(ing.id)}
-                          className="text-red-400/50 hover:text-red-400 p-1"
-                        >
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-4 gap-3">
-                        <div className="space-y-1">
-                          <label className="text-[10px] text-white/40 uppercase">Qtd</label>
-                          <input 
-                            value={ing.amount}
-                            onChange={(e) => updateIngredient(ing.id, 'amount', e.target.value)}
-                            className="w-full bg-white/5 rounded-lg px-2 py-1 text-sm focus:outline-none"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] text-white/40 uppercase">P(g)</label>
-                          <input 
-                            type="number"
-                            value={ing.protein}
-                            onChange={(e) => updateIngredient(ing.id, 'protein', Number(e.target.value))}
-                            className="w-full bg-white/5 rounded-lg px-2 py-1 text-sm focus:outline-none"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] text-white/40 uppercase">C(g)</label>
-                          <input 
-                            type="number"
-                            value={ing.carbs}
-                            onChange={(e) => updateIngredient(ing.id, 'carbs', Number(e.target.value))}
-                            className="w-full bg-white/5 rounded-lg px-2 py-1 text-sm focus:outline-none"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] text-white/40 uppercase">G(g)</label>
-                          <input 
-                            type="number"
-                            value={ing.fat}
-                            onChange={(e) => updateIngredient(ing.id, 'fat', Number(e.target.value))}
-                            className="w-full bg-white/5 rounded-lg px-2 py-1 text-sm focus:outline-none"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <MacrosChart ingredients={analysis.ingredients} palette={palette} />
               </GlassCard>
             </div>
           )}
         </section>
 
-        {/* Camera Modal */}
-        {showCamera && (
-          <Camera 
-            onCapture={(data) => {
-              setImage(data);
-              setShowCamera(false);
-              setAnalysis(null);
-            }} 
-            onCancel={() => setShowCamera(false)} 
-          />
+        {/* Ingredients Detail List */}
+        {analysis && !isAnalyzing && (
+          <section className="space-y-6">
+            <div className="flex items-center justify-between px-2">
+              <h2 className="text-2xl font-bold tracking-tight">Detalhamento</h2>
+              <button 
+                onClick={addIngredient}
+                className={`p-2.5 rounded-xl text-white shadow-lg ${palette.primary} transition-all active:scale-90`}
+              >
+                <Plus size={20} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {analysis.ingredients.map(ing => (
+                <GlassCard key={ing.id} className="group/item hover:border-white/20">
+                  <div className="flex justify-between items-start mb-4">
+                    <input 
+                      className="bg-transparent text-lg font-bold border-b border-transparent focus:border-white/20 focus:outline-none w-full mr-2"
+                      value={ing.name}
+                      onChange={(e) => updateIngredient(ing.id, 'name', e.target.value)}
+                    />
+                    <button 
+                      onClick={() => removeIngredient(ing.id)}
+                      className="p-2 text-white/20 hover:text-red-400 transition-colors opacity-0 group-hover/item:opacity-100"
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <label className="text-[10px] uppercase opacity-40 font-bold">Quantidade</label>
+                      <input 
+                        className="w-full bg-white/5 p-2 rounded-xl text-sm focus:outline-none focus:bg-white/10 transition-all"
+                        value={ing.amount}
+                        onChange={(e) => updateIngredient(ing.id, 'amount', e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] uppercase opacity-40 font-bold">Calorias (kcal)</label>
+                      <input 
+                        type="number"
+                        className="w-full bg-white/5 p-2 rounded-xl text-sm focus:outline-none focus:bg-white/10 transition-all"
+                        value={ing.calories}
+                        onChange={(e) => updateIngredient(ing.id, 'calories', Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3 mt-4">
+                    <div className="bg-blue-500/10 p-2 rounded-xl border border-blue-500/20">
+                      <label className="block text-[8px] uppercase font-bold text-blue-400">Proteína</label>
+                      <input 
+                        type="number"
+                        className="w-full bg-transparent text-sm font-bold focus:outline-none"
+                        value={ing.protein}
+                        onChange={(e) => updateIngredient(ing.id, 'protein', Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="bg-emerald-500/10 p-2 rounded-xl border border-emerald-500/20">
+                      <label className="block text-[8px] uppercase font-bold text-emerald-400">Carbos</label>
+                      <input 
+                        type="number"
+                        className="w-full bg-transparent text-sm font-bold focus:outline-none"
+                        value={ing.carbs}
+                        onChange={(e) => updateIngredient(ing.id, 'carbs', Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="bg-amber-500/10 p-2 rounded-xl border border-amber-500/20">
+                      <label className="block text-[8px] uppercase font-bold text-amber-400">Gordura</label>
+                      <input 
+                        type="number"
+                        className="w-full bg-transparent text-sm font-bold focus:outline-none"
+                        value={ing.fat}
+                        onChange={(e) => updateIngredient(ing.id, 'fat', Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+                </GlassCard>
+              ))}
+            </div>
+          </section>
         )}
+
       </main>
 
-      {/* Footer / App Version */}
+      {/* Camera Component */}
+      {showCamera && (
+        <Camera 
+          onCapture={(dataUrl) => {
+            setImage(dataUrl);
+            setShowCamera(false);
+            setAnalysis(null);
+            setError(null);
+          }}
+          onCancel={() => setShowCamera(false)}
+        />
+      )}
+
+      {/* Footer */}
       <footer className="fixed bottom-0 left-0 right-0 p-6 flex flex-col items-center pointer-events-none">
-        <p className="text-white/20 text-xs font-medium uppercase tracking-[0.2em]">Versão do app: 0.1</p>
+        <div className="px-4 py-2 rounded-full glass-panel flex items-center gap-4 border border-white/5">
+           <span className="text-[10px] opacity-40 font-bold uppercase tracking-widest">Versão do app: 0.1</span>
+        </div>
       </footer>
     </div>
   );
