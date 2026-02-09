@@ -1,0 +1,7 @@
+{
+  "name": "NutriLens - AI Meal Analyzer",
+  "description": "An advanced AI-powered nutritional analyzer with a production-ready glassmorphic UI. Capture or upload meal photos to get instant macro breakdowns.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
